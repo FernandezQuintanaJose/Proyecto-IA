@@ -133,3 +133,26 @@ test('mejora 4: el candado también cubre la terminal', async ($: any, on) => {
   const rm3 = await $.tool.call({ tool: 'Bash', command: 'rm notas.txt' })
   expect(JSON.stringify(rm3)).not.toContain('Dragon')
 })
+
+test('/estructura manda la revisión de estructura sin escribir nada', async ($: any, on) => {
+  bottom(on)
+  const r = await $.command.run({ command: 'estructura', args: 'backend' })
+  expect(r.text).toContain('no escribo ni muevo nada')
+})
+
+test('"ordena mi proyecto" activa la estructura sin comando y pide un solo idioma', async ($: any, on) => {
+  bottom(on)
+  const r = await $.prompt.submit({ text: 'ordena mi proyecto por áreas' })
+  const text = r.context?.join(' ') ?? ''
+  expect(text).toContain('Estructura del proyecto')
+  expect(text).toContain('.dragon/convencion.md')
+  expect(text).toContain('tercera forma normal')
+  expect(text).toContain('Nunca borres nada')
+})
+
+test('las reglas fijas piden no mezclar idiomas en los nombres', async ($: any, on) => {
+  bottom(on)
+  on('prompt.compose', () => ({ sections: [] }))
+  const r = await $.prompt.compose({})
+  expect(JSON.stringify(r)).toContain('Nunca mezcles inglés y español')
+})

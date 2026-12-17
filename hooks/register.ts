@@ -33,6 +33,7 @@ const SENSITIVE_FILE = /(^|\/)(\.env(\..*)?|id_rsa|id_ed25519|credentials|\.netr
 const SECRET = /AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abprs]-[A-Za-z0-9-]{10,}/
 const DB_CLI = /\b(psql|mysql|mariadb|sqlite3|mongosh|redis-cli|sqlcmd)\b/i
 const DB_WRITE = /\b(insert|update|delete|drop|alter|truncate|create|replace|grant|revoke)\b|\b(flushall|flushdb)\b/i
+const STRUCTURE = /\b(estructur|orden|organiz|acomod)\w*(\s+\S+){0,3}?\s+(proyecto|carpetas|archivos|base de datos)|convenci[oó]n de nombres|normaliz\w*(\s+\S+){0,2}?\s+base/i
 const TOOL_ASK = /qu[eé] (herramienta|plugin)|con qu[eé] (lo )?hago|existe (algo|alguna herramienta)/i
 const FAIL = /no funciona|sigue (igual|fallando)|otra vez|sigue el error|falla|no sirve/i
 
@@ -44,6 +45,7 @@ const RULES = [
   '- Al recomendar plugins o herramientas, recomienda solo opciones seguras: oficiales o de socios verificados, de alcance contenido, sin permisos amplios ni cuentas externas innecesarias. Dilo si piden permisos amplios.',
   '- Escribe o edita código solo si el último mensaje del usuario dice "genera" (o "vuélvemelo a pasar"). Si no, responde o pregunta.',
   '- Para planear con todo lo necesario, el usuario usa /planear.',
+  '- Si el proyecto tiene .dragon/convencion.md, léelo antes de crear o nombrar carpetas, archivos, tablas o variables y síguelo. Nunca mezcles inglés y español en los nombres.',
 ].join('\n')
 
 const SAVING =
@@ -121,6 +123,57 @@ const limpiarPrompt = [
   'Lista cada elemento con su ruta exacta. Para borrar, el usuario debe decir "genera"; entonces confirma la lista exacta antes de borrar y nunca borres nada fuera de ella.',
 ].join('\n')
 
+// /estructura: la convención de cada proyecto vive en el propio proyecto, así sigue
+// valiendo en cada sesión nueva y para quien más trabaje en él.
+const CONVENTION_FILE = '.dragon/convencion.md'
+
+const NAMING = [
+  'Convención de nombres (un solo idioma en todo el código, la base de datos y las carpetas; los textos que ve el usuario final pueden ir en otro):',
+  '- Carpetas y archivos: kebab-case (user-profile/, order-service.ts). Excepción: lo que el framework exija (componentes React en PascalCase.tsx, clases Java/C#).',
+  '- Variables y funciones: camelCase. Clases, tipos e interfaces: PascalCase. Constantes: UPPER_SNAKE_CASE. Booleanos: is/has (es/tiene).',
+  '- Base de datos: tablas en snake_case y plural (order_items / detalles_pedido); columnas en snake_case singular; llave primaria id; llave foránea <tabla_en_singular>_id; fechas created_at y updated_at (creado_en y actualizado_en); índices idx_<tabla>_<columna>; foráneas fk_<tabla>_<referencia>; tablas puente <tabla_a>_<tabla_b>.',
+  '- Rutas de API: kebab-case y plural (/api/order-items). Variables de entorno: UPPER_SNAKE_CASE.',
+].join('\n')
+
+const AREAS = [
+  'Estructura base por área (usa solo las áreas que el proyecto necesita; nombres en el idioma elegido):',
+  '- dashboard/ (panel/): interfaz; dentro, por sección: pages/, components/, hooks/, services/, styles/.',
+  '- backend/ (servidor/): API; dentro, por módulo o sección: modules/<modulo>/ con su controller, service, repository, routes y tests; más config/ y middlewares/.',
+  '- database/ (base-datos/): schema/, migrations/, seeds/ y un diagrama o README del modelo.',
+  '- shared/ (compartido/) para tipos y utilidades comunes; docs/; tests/ (pruebas/) para pruebas de punta a punta.',
+  'Si el proyecto ya usa la estructura de su framework (Next.js, Laravel, Django, Flutter...), respétala y ordena por sección dentro de ella; no la rompas para copiar esta.',
+].join('\n')
+
+const NORMALIZATION = [
+  'Base de datos normalizada (mínimo tercera forma normal):',
+  '- Una tabla por entidad; nada de listas ni valores repetidos en una columna (1FN).',
+  '- Cada columna depende de toda la llave y solo de la llave (2FN y 3FN); lo que se repite (estatus, categorías, tipos) va en una tabla catálogo con su foránea.',
+  '- Llaves foráneas con restricción, únicos donde aplique, NOT NULL por defecto, dinero en DECIMAL, fechas con zona horaria.',
+  '- No guardes datos calculados salvo que lo justifiques (rendimiento) y lo digas.',
+  '- Entrega el esquema como SQL de creación o como el archivo de su ORM, más un diagrama ER en Mermaid.',
+].join('\n')
+
+const estructuraBody = (focus: string): string[] => [
+  'Ordena la estructura del proyecto. En este paso NO escribas, muevas ni borres nada: solo revisa y propone.',
+  focus.trim() === ''
+    ? 'Alcance: todo el proyecto de la carpeta actual.'
+    : `Alcance o tarea: ${focus.trim()}. Enfócate en eso y en lo que toque.`,
+  `1. Idioma de los nombres. Si existe ${CONVENTION_FILE}, úsalo y no preguntes. Si no existe, revisa los nombres de carpetas, archivos, tablas y variables: si al menos 8 de cada 10 están en un idioma, propón ese. Si están mezclados o no hay nada todavía, pregunta una sola vez "¿Nombres en inglés o en español?" y recomienda inglés (librerías, frameworks y errores ya están en inglés). Espera la respuesta antes del paso 4.`,
+  '2. Revisa el proyecto: lenguaje, framework, carpetas actuales, base de datos (esquemas, migraciones, ORM) y nombres que mezclan idiomas o rompen la convención. Usa lo que ya está conectado sin preguntar: DB Schema Spy para el esquema real, context7 para la estructura recomendada del framework y su versión, github para leer el repositorio, Data para el SQL, frontend-design para el dashboard. Si alguno no está conectado, dilo en una línea y sigue sin él; no inventes.',
+  AREAS,
+  NAMING,
+  NORMALIZATION,
+  '3. Entrega, corto:',
+  '- Árbol propuesto con cada carpeta o archivo marcado [existe], [nuevo] o [mover: ruta actual → ruta nueva].',
+  '- Convención elegida (idioma y reglas) en 5 líneas como máximo.',
+  '- Si hay base de datos: tablas, llaves y lo que no está normalizado, con el cambio propuesto.',
+  '- Lista de nombres a renombrar (actual → nuevo), si hay.',
+  `4. Cuando el usuario diga "genera": crea solo lo que falta (carpetas, un README corto por área, el esquema nuevo) y guarda la convención en ${CONVENTION_FILE}. Nunca sobrescribas un archivo que ya existe: si hay que cambiarlo, muestra el cambio y espera.`,
+  '5. Mover o renombrar archivos existentes va aparte: muestra la lista exacta, espera un "genera" para esa lista, usa git mv si hay git y actualiza los imports. Nunca borres nada: si algo parece sobrar, solo menciónalo; borrar es decisión del usuario y Dragon le pide "autorizo".',
+]
+
+const estructuraPrompt = (focus: string): string => [PLAN_MARK, ...estructuraBody(focus)].join('\n')
+
 const MENU = [
   'Dragon trabaja solo; estos comandos sirven para forzar algo a mano.',
   '/planear [objetivo]  empiezas algo nuevo: ¿se puede? ¿qué falta? (sale solo si dices "quiero hacer...")',
@@ -132,6 +185,7 @@ const MENU = [
   '/vigilar [plataformas]  quieres saber si cambió algo en las tiendas o plataformas que usas',
   '/herramienta [necesidad]  no sabes qué plugin o herramienta usar (sale solo si preguntas "qué herramienta")',
   '/limpiar  quieres ver qué sobra en el proyecto (solo informa; borrar requiere "genera")',
+  '/estructura [área o tarea]  quieres ordenar carpetas, nombres y base de datos (sale solo si dices "ordena mi proyecto")',
   '/estado  quieres ver modelo, turnos y ajustes',
   'Palabras: "genera" permite escribir (también desde la terminal); "autorizo" permite borrar o un comando peligroso.',
 ].join('\n')
@@ -183,6 +237,7 @@ export const register: Register = on => {
       ['vigilar', 'Revisa cambios en las plataformas que usas'],
       ['herramienta', 'Elige la herramienta o plugin correcto'],
       ['limpiar', 'Informe de lo que sobra en el proyecto'],
+      ['estructura', 'Ordena carpetas por área, nombres en un idioma y base de datos normalizada'],
       ['estado', 'Modelo, turnos, ahorro y candado'],
     ] as const) {
       await $.command.register({ name, description })
@@ -210,7 +265,9 @@ export const register: Register = on => {
         ? '[dragon] El usuario dijo "genera": puedes escribir código.'
         : '[dragon] El usuario NO dijo "genera": no escribas ni edites archivos; solo responde o pregunta.',
     ]
-    if (!isAuthorized && NEW_PROJECT.test(e.text)) {
+    if (!isAuthorized && STRUCTURE.test(e.text)) {
+      notes.push('[dragon] Estructura del proyecto. Sigue este procedimiento:', ...estructuraBody(e.text))
+    } else if (!isAuthorized && NEW_PROJECT.test(e.text)) {
       notes.push('[dragon] Proyecto nuevo detectado. Sigue este procedimiento de planeación:', ...planBody(e.text))
     } else if (!isAuthorized && TOOL_ASK.test(e.text)) {
       notes.push('[dragon] Elección de herramienta. Sigue este procedimiento:', herramientaPrompt(e.text).split('\n').slice(2).join('\n'))
@@ -350,6 +407,12 @@ export const register: Register = on => {
     $.clock.after(300, () => void $.prompt.submit({ text: limpiarPrompt }))
 
     return { text: 'Dragon: revisando qué sobra (no borro nada).' }
+  })
+
+  on('command.run', { command: 'estructura' }, async ($, e) => {
+    $.clock.after(300, () => void $.prompt.submit({ text: estructuraPrompt(e.args) }))
+
+    return { text: 'Dragon: revisando la estructura (no escribo ni muevo nada todavía).' }
   })
 
   on('command.run', { command: 'modelo' }, async ($, e) => {

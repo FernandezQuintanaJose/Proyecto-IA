@@ -104,3 +104,13 @@ test('mejora 3: /estado muestra el tamaño aproximado de la conversación', asyn
   const r = await $.command.run({ command: 'estado', args: '' })
   expect(r.text).toContain('Tamaño aprox.: 115 mil tokens')
 })
+
+test('mejora 2: un "dale" no baja a Haiku; una pregunta corta sí lo sugiere', async ($: any, on) => {
+  bottom(on)
+  await $.prompt.submit({ text: 'dale' })
+  const a = await $.command.run({ command: 'estado', args: '' })
+  expect(a.text).toContain('Sugerido: aún nada')
+  await $.prompt.submit({ text: 'qué es eso' })
+  const b = await $.command.run({ command: 'estado', args: '' })
+  expect(b.text).toContain('Sugerido: haiku')
+})

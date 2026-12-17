@@ -19,7 +19,9 @@ const WORD_OF_TIER: Record<Tier, string> = { haiku: 'ligero', sonnet: 'normal', 
 const GENERA = /(^|[^\p{L}])(genera|génera|generar|generarlo|generalo|genéralo|vuélvemelo a pasar|vuelvemelo a pasar)([^\p{L}]|$)/iu
 const OPUS = /planea|planeaci|arquitectura|seguridad|evalu|decisi[oó]n|regla nueva|reglas nuevas|viabilidad|auditor/i
 const CODE = /genera|código|codigo|funci[oó]n|bug|script|archivo|implementa|refactor|corrige|arregla|error/i
-const SHORT = /^(s[ií]|no|ok|vale|listo|gracias|dale|perfecto|contin[uú]a|y\?|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|cu[aá]nto)\b/i
+// Un "sí" o "dale" suele aprobar un trabajo grande: no baja de modelo, se queda como está.
+const APPROVAL = /^(s[ií]|no|ok|okay|vale|listo|gracias|dale|perfecto|adelante|hazlo|sigue|de acuerdo|contin[uú]a)\b/i
+const SHORT = /^(y\?|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|cu[aá]nto|por qu[eé])\b/i
 const NEW_PROJECT = /(quiero|necesito|quisiera|voy a|vamos a)\s+(hacer|crear|construir|armar|desarrollar|montar|programar)/i
 const PENDING = /qu[eé] me falta|por decidir|sin decidir|omisiones|qu[eé] (no he|falta) decid/i
 const AUTHORIZE = /(^|[^\p{L}])autorizo([^\p{L}]|$)/iu
@@ -139,10 +141,11 @@ const tierOf = (model: string): Tier | null => {
   return null
 }
 
-const suggest = (text: string, failures: number): { tier: Tier; why: string } => {
+const suggest = (text: string, failures: number): { tier: Tier; why: string } | null => {
   const t = text.trim()
   if (OPUS.test(t)) return { tier: 'opus', why: 'planeación o decisión grande' }
   if (failures >= 2) return { tier: 'opus', why: 'falló dos veces seguidas' }
+  if (APPROVAL.test(t) && t.length <= 40) return null
   if (!CODE.test(t) && (SHORT.test(t) || t.length <= 40)) return { tier: 'haiku', why: 'pregunta o confirmación corta' }
   return { tier: 'sonnet', why: 'trabajo normal' }
 }
@@ -217,9 +220,11 @@ export const register: Register = on => {
     isFreshAfterCompact = false
 
     const pick = suggest(e.text, failures)
-    lastSuggestion = pick.tier
     const current = tierOf(await $.session.model())
-    if (current !== null && current !== pick.tier) {
+    if (pick === null) {
+      // Aprobación corta: el modelo se queda como está.
+    } else if (current !== null && current !== pick.tier) {
+      lastSuggestion = pick.tier
       $.ui.status(`modelo: ${current}, sugerido: ${pick.tier} (${pick.why})`)
       const isAuto = (await $.store.get('auto')) !== false
       if (pick.tier !== 'opus' && isAuto && isSwitchFree) {
@@ -240,6 +245,7 @@ export const register: Register = on => {
         )
       }
     } else {
+      lastSuggestion = pick.tier
       $.ui.status(undefined)
       lastToast = null
     }

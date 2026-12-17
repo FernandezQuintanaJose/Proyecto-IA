@@ -23,6 +23,7 @@ Mod de Claude Code (plugin `dragon-asistente`) con un repositorio general: mod, 
 | `/vigilar [plataformas]` | Busca en la web cambios y fechas límite en tus plataformas, con fuente |
 | `/herramienta [necesidad]` | Elige primero entre lo ya instalado; solo si falta, recomienda hasta 2 plugins seguros |
 | `/limpiar` | Informe de lo que sobra; solo lee, borrar requiere "genera" y lista exacta |
+| `/estructura [área o tarea]` | Ordena el proyecto: carpetas por área (dashboard, backend, database), nombres en un solo idioma y base de datos normalizada. Primero propone; crea lo que falta con "genera"; nunca sobrescribe ni borra |
 | `/estado` | Modelo, turnos, ahorro y candado |
 
 ## Automático
@@ -33,6 +34,16 @@ Mod de Claude Code (plugin `dragon-asistente`) con un repositorio general: mod, 
 - Un "sí", "dale" o "listo" deja el modelo como está; solo las preguntas cortas sugieren Haiku.
 
 - "qué herramienta uso" activa `/herramienta`.
+- "ordena mi proyecto", "dale estructura a las carpetas" o "normaliza la base" activan `/estructura`.
+- Si el proyecto tiene `.dragon/convencion.md`, Dragon lo sigue en cada sesión al nombrar carpetas, archivos, tablas y variables.
+
+## /estructura
+
+1. **Idioma:** usa `.dragon/convencion.md` si existe; si no, lo detecta de los nombres actuales (8 de cada 10 en un idioma); si están mezclados o el proyecto está vacío, pregunta una vez y recomienda inglés.
+2. **Revisa** el proyecto con lo ya conectado (DB Schema Spy, context7, github, Data, frontend-design) y entrega el árbol propuesto marcado [existe], [nuevo] o [mover], la convención y, si hay base, qué no está normalizado.
+3. **Con "genera"** crea solo lo que falta y guarda la convención. Mover o renombrar va aparte, con lista exacta y otro "genera". Nunca borra.
+
+Reglas en `normas/estructura-nombres.md`; plantilla en `plantillas/convencion.md`.
 
 ## Normas (etapa 3)
 
@@ -63,4 +74,4 @@ Tarjetas en `normas/` (seguridad, pruebas, APIs, datos, UX/UI, publicación). `/
 
 ## Estado
 
-Etapas 1, 2 y 3, más las mejoras de ahorro de diciembre (modelo sin cambios a mitad de sesión, aviso de `/compact` por tamaño, aprobaciones sin bajar a Haiku, candado en la terminal). Pruebas en `hooks/register.test.ts`; las mejoras de diciembre aún no se han probado en una sesión real.
+Etapas 1, 2 y 3, `/estructura`, más las mejoras de ahorro de diciembre (modelo sin cambios a mitad de sesión, aviso de `/compact` por tamaño, aprobaciones sin bajar a Haiku, candado en la terminal). Pruebas en `hooks/register.test.ts`; las mejoras de diciembre y `/estructura` aún no se han probado en una sesión real.

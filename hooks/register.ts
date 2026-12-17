@@ -2,7 +2,12 @@ import type { Register } from 'claude-code'
 
 type Tier = 'haiku' | 'sonnet' | 'opus'
 
-const COMPACT_EVERY = 20
+// Aviso de /compact por tamaño, no por turnos. El tamaño es aproximado: Dragon ve
+// tus mensajes y lo que entra y sale de las herramientas, no las respuestas del modelo.
+const BASE_TOKENS = 15_000
+const CHARS_PER_TOKEN = 3
+const COMPACT_AT = 80_000
+const COMPACT_STEP = 40_000
 // La caché de la conversación es de cada modelo: cambiar de modelo a mitad de una
 // conversación larga obliga a volver a procesarla entera. Solo se cambia solo al
 // inicio (pocos turnos) o justo después de /compact, cuando la conversación pesa poco.
@@ -149,6 +154,16 @@ export const register: Register = on => {
   let lastToast: Tier | null = null
   let isDangerOk = false
   let isFreshAfterCompact = false
+  let seenChars = 0
+  let nextCompactAt = COMPACT_AT
+  const approxTokens = (): number => BASE_TOKENS + Math.round(seenChars / CHARS_PER_TOKEN)
+  const measure = (value: unknown): number => {
+    try {
+      return typeof value === 'string' ? value.length : (JSON.stringify(value) ?? '').length
+    } catch {
+      return 0
+    }
+  }
 
   on('session.start', async ($, e, next) => {
     for (const [name, description] of [
@@ -229,9 +244,12 @@ export const register: Register = on => {
       lastToast = null
     }
 
-    if ((await $.store.get('ahorro')) !== false) {
-      if (turns > 0 && turns % COMPACT_EVERY === 0) {
-        $.ui.toast(`Llevas ${turns} turnos: usa /compact para ahorrar tokens.`)
+    seenChars += measure(e.text) + measure(notes)
+    const size = approxTokens()
+    if (size >= nextCompactAt) {
+      while (nextCompactAt <= size) nextCompactAt += COMPACT_STEP
+      if ((await $.store.get('ahorro')) !== false) {
+        $.ui.toast(`La conversación ya pesa ~${Math.round(size / 1000)} mil tokens: usa /compact para ahorrar.`)
       }
     }
 
@@ -262,7 +280,10 @@ export const register: Register = on => {
       }
     }
 
-    return next(e)
+    const ran = await next(e)
+    seenChars += measure(e) + measure(ran)
+
+    return ran
   }).catch(($, e, next) =>
     next.called ? next(e) : { deny: 'Dragon: el candado falló; dime "genera" otra vez.' },
   )
@@ -280,6 +301,8 @@ export const register: Register = on => {
   on('command.run', { command: 'compact' }, async ($, e, next) => {
     const ran = await next(e)
     isFreshAfterCompact = true
+    seenChars = 0
+    nextCompactAt = COMPACT_AT
 
     return ran
   })
@@ -367,6 +390,7 @@ export const register: Register = on => {
         `Modelo: ${model}`,
         `Sugerido: ${lastSuggestion ?? 'aún nada'}`,
         `Turnos: ${turns}`,
+        `Tamaño aprox.: ${Math.round(approxTokens() / 1000)} mil tokens`,
         `Ahorro: ${ahorro ? 'activo' : 'apagado'}`,
         `Candado: ${candado ? 'activo' : 'apagado'}`,
         `Cambio de modelo: ${(await $.store.get('auto')) !== false ? 'auto' : 'manual'}`,

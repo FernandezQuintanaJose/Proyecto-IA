@@ -97,3 +97,10 @@ test('mejora 1: al inicio de la conversación cambiar de modelo no avisa', async
   const early = await $.command.run({ command: 'modelo', args: 'ligero' })
   expect(early.text).not.toContain('reprocesa')
 })
+
+test('mejora 3: /estado muestra el tamaño aproximado de la conversación', async ($: any, on) => {
+  bottom(on)
+  await $.prompt.submit({ text: 'a'.repeat(300_000) })
+  const r = await $.command.run({ command: 'estado', args: '' })
+  expect(r.text).toContain('Tamaño aprox.: 115 mil tokens')
+})

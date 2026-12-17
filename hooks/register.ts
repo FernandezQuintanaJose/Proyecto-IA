@@ -3,6 +3,10 @@ import type { Register } from 'claude-code'
 type Tier = 'haiku' | 'sonnet' | 'opus'
 
 const COMPACT_EVERY = 20
+// La caché de la conversación es de cada modelo: cambiar de modelo a mitad de una
+// conversación larga obliga a volver a procesarla entera. Solo se cambia solo al
+// inicio (pocos turnos) o justo después de /compact, cuando la conversación pesa poco.
+const SWITCH_FREE_TURNS = 2
 const PLAN_MARK = '[dragon:plan]'
 const TIER_OF_WORD: Record<string, Tier> = { ligero: 'haiku', normal: 'sonnet', pesado: 'opus' }
 const WORD_OF_TIER: Record<Tier, string> = { haiku: 'ligero', sonnet: 'normal', opus: 'pesado' }
@@ -144,7 +148,7 @@ export const register: Register = on => {
   let lastSuggestion: Tier | null = null
   let lastToast: Tier | null = null
   let isDangerOk = false
-  let streak = { tier: null as Tier | null, n: 0 }
+  let isFreshAfterCompact = false
 
   on('session.start', async ($, e, next) => {
     for (const [name, description] of [
@@ -193,14 +197,17 @@ export const register: Register = on => {
       notes.push('[dragon] Pendientes detectados. Sigue este procedimiento:', ...omisionesBody)
     }
 
+    const turns = await $.session.turns()
+    const isSwitchFree = turns <= SWITCH_FREE_TURNS || isFreshAfterCompact
+    isFreshAfterCompact = false
+
     const pick = suggest(e.text, failures)
     lastSuggestion = pick.tier
-    streak = { tier: pick.tier, n: streak.tier === pick.tier ? streak.n + 1 : 1 }
     const current = tierOf(await $.session.model())
     if (current !== null && current !== pick.tier) {
       $.ui.status(`modelo: ${current}, sugerido: ${pick.tier} (${pick.why})`)
       const isAuto = (await $.store.get('auto')) !== false
-      if (pick.tier !== 'opus' && isAuto && streak.n >= 2) {
+      if (pick.tier !== 'opus' && isAuto && isSwitchFree) {
         const tier = pick.tier
         $.clock.after(300, () => {
           $.command.run({ command: 'model', args: tier }).catch(() => {
@@ -210,10 +217,11 @@ export const register: Register = on => {
         $.ui.toast(`Cambiando a ${tier} (${pick.why}).`)
       } else if (lastToast !== pick.tier) {
         lastToast = pick.tier
+        const later = isSwitchFree ? '' : ' Cambiar ahora reprocesa toda la conversación: mejor después de /compact.'
         $.ui.toast(
           pick.tier === 'opus'
-            ? `¿Subir a Opus (${pick.why})? Gasta más. Usa /modelo pesado.`
-            : `Conviene ${pick.tier} (${pick.why}). Usa /modelo ${WORD_OF_TIER[pick.tier]}.`,
+            ? `¿Subir a Opus (${pick.why})? Gasta más. Usa /modelo pesado.${later}`
+            : `Conviene ${pick.tier} (${pick.why}). Usa /modelo ${WORD_OF_TIER[pick.tier]}.${later}`,
         )
       }
     } else {
@@ -222,7 +230,6 @@ export const register: Register = on => {
     }
 
     if ((await $.store.get('ahorro')) !== false) {
-      const turns = await $.session.turns()
       if (turns > 0 && turns % COMPACT_EVERY === 0) {
         $.ui.toast(`Llevas ${turns} turnos: usa /compact para ahorrar tokens.`)
       }
@@ -269,6 +276,14 @@ export const register: Register = on => {
 
   on('command.run', { command: 'dragon' }, () => ({ text: MENU }))
 
+  // /compact es de Claude Code: Dragon solo lo observa y lo deja pasar.
+  on('command.run', { command: 'compact' }, async ($, e, next) => {
+    const ran = await next(e)
+    isFreshAfterCompact = true
+
+    return ran
+  })
+
   on('command.run', { command: 'planear' }, async ($, e) => {
     $.clock.after(300, () => void $.prompt.submit({ text: planPrompt(e.args) }))
 
@@ -314,7 +329,10 @@ export const register: Register = on => {
       })
     })
 
-    return { text: `Cambiando a ${tier}. Si no puedo, te aviso para que escribas /model ${tier}.` }
+    const isSwitchFree = (await $.session.turns()) <= SWITCH_FREE_TURNS || isFreshAfterCompact
+    const warning = isSwitchFree ? '' : ' Ojo: a mitad de la conversación esto reprocesa todo; conviene después de /compact.'
+
+    return { text: `Cambiando a ${tier}. Si no puedo, te aviso para que escribas /model ${tier}.${warning}` }
   })
 
   on('command.run', { command: 'ahorro' }, async $ => {

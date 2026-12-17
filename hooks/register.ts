@@ -2,7 +2,16 @@ import type { Register } from 'claude-code'
 
 type Tier = 'haiku' | 'sonnet' | 'opus'
 
-const COMPACT_EVERY = 20
+// Aviso de /compact por tamaño, no por turnos. El tamaño es aproximado: Dragon ve
+// tus mensajes y lo que entra y sale de las herramientas, no las respuestas del modelo.
+const BASE_TOKENS = 15_000
+const CHARS_PER_TOKEN = 3
+const COMPACT_AT = 80_000
+const COMPACT_STEP = 40_000
+// La caché de la conversación es de cada modelo: cambiar de modelo a mitad de una
+// conversación larga obliga a volver a procesarla entera. Solo se cambia solo al
+// inicio (pocos turnos) o justo después de /compact, cuando la conversación pesa poco.
+const SWITCH_FREE_TURNS = 2
 const PLAN_MARK = '[dragon:plan]'
 const TIER_OF_WORD: Record<string, Tier> = { ligero: 'haiku', normal: 'sonnet', pesado: 'opus' }
 const WORD_OF_TIER: Record<Tier, string> = { haiku: 'ligero', sonnet: 'normal', opus: 'pesado' }
@@ -10,11 +19,16 @@ const WORD_OF_TIER: Record<Tier, string> = { haiku: 'ligero', sonnet: 'normal', 
 const GENERA = /(^|[^\p{L}])(genera|génera|generar|generarlo|generalo|genéralo|vuélvemelo a pasar|vuelvemelo a pasar)([^\p{L}]|$)/iu
 const OPUS = /planea|planeaci|arquitectura|seguridad|evalu|decisi[oó]n|regla nueva|reglas nuevas|viabilidad|auditor/i
 const CODE = /genera|código|codigo|funci[oó]n|bug|script|archivo|implementa|refactor|corrige|arregla|error/i
-const SHORT = /^(s[ií]|no|ok|vale|listo|gracias|dale|perfecto|contin[uú]a|y\?|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|cu[aá]nto)\b/i
+// Un "sí" o "dale" suele aprobar un trabajo grande: no baja de modelo, se queda como está.
+const APPROVAL = /^(s[ií]|no|ok|okay|vale|listo|gracias|dale|perfecto|adelante|hazlo|sigue|de acuerdo|contin[uú]a)\b/i
+const SHORT = /^(y\?|cu[aá]l|qu[eé]|c[oó]mo|d[oó]nde|cu[aá]nto|por qu[eé])\b/i
 const NEW_PROJECT = /(quiero|necesito|quisiera|voy a|vamos a)\s+(hacer|crear|construir|armar|desarrollar|montar|programar)/i
 const PENDING = /qu[eé] me falta|por decidir|sin decidir|omisiones|qu[eé] (no he|falta) decid/i
 const AUTHORIZE = /(^|[^\p{L}])autorizo([^\p{L}]|$)/iu
 const DANGER = /\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|git\s+push\b.*(--force|-f\b)|git\s+reset\s+--hard|(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash)|\bmkfs\b|\bdd\s+if=|chmod\s+-R\s+777|:\(\)\s*\{/i
+// Candado también en la terminal: borrar pide "autorizo"; escribir o mover pide "genera".
+const SHELL_DELETE = /\b(rm|rmdir|unlink|shred)\b|\bfind\b.*\s-delete\b|\bgit\s+clean\b/i
+const SHELL_WRITE = /\b(mv|cp|touch|mkdir|tee|truncate|dd)\b|\b(sed|perl)\b[^|;&]*\s-[a-z]*i|\bgit\s+(mv|checkout|restore|reset|stash|apply|am|commit|merge|rebase|pull|push)\b|(^|[^0-9&>=-])>{1,2}\s*(?!&|\/dev\/null)/i
 const SENSITIVE_FILE = /(^|\/)(\.env(\..*)?|id_rsa|id_ed25519|credentials|\.netrc|\.npmrc)$|\.(pem|key|p12|pfx)$/i
 const SECRET = /AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abprs]-[A-Za-z0-9-]{10,}/
 const DB_CLI = /\b(psql|mysql|mariadb|sqlite3|mongosh|redis-cli|sqlcmd)\b/i
@@ -119,7 +133,7 @@ const MENU = [
   '/herramienta [necesidad]  no sabes qué plugin o herramienta usar (sale solo si preguntas "qué herramienta")',
   '/limpiar  quieres ver qué sobra en el proyecto (solo informa; borrar requiere "genera")',
   '/estado  quieres ver modelo, turnos y ajustes',
-  'Palabras: "genera" permite escribir; "autorizo" permite un comando peligroso.',
+  'Palabras: "genera" permite escribir (también desde la terminal); "autorizo" permite borrar o un comando peligroso.',
 ].join('\n')
 
 const tierOf = (model: string): Tier | null => {
@@ -130,10 +144,11 @@ const tierOf = (model: string): Tier | null => {
   return null
 }
 
-const suggest = (text: string, failures: number): { tier: Tier; why: string } => {
+const suggest = (text: string, failures: number): { tier: Tier; why: string } | null => {
   const t = text.trim()
   if (OPUS.test(t)) return { tier: 'opus', why: 'planeación o decisión grande' }
   if (failures >= 2) return { tier: 'opus', why: 'falló dos veces seguidas' }
+  if (APPROVAL.test(t) && t.length <= 40) return null
   if (!CODE.test(t) && (SHORT.test(t) || t.length <= 40)) return { tier: 'haiku', why: 'pregunta o confirmación corta' }
   return { tier: 'sonnet', why: 'trabajo normal' }
 }
@@ -144,7 +159,17 @@ export const register: Register = on => {
   let lastSuggestion: Tier | null = null
   let lastToast: Tier | null = null
   let isDangerOk = false
-  let streak = { tier: null as Tier | null, n: 0 }
+  let isFreshAfterCompact = false
+  let seenChars = 0
+  let nextCompactAt = COMPACT_AT
+  const approxTokens = (): number => BASE_TOKENS + Math.round(seenChars / CHARS_PER_TOKEN)
+  const measure = (value: unknown): number => {
+    try {
+      return typeof value === 'string' ? value.length : (JSON.stringify(value) ?? '').length
+    } catch {
+      return 0
+    }
+  }
 
   on('session.start', async ($, e, next) => {
     for (const [name, description] of [
@@ -193,14 +218,19 @@ export const register: Register = on => {
       notes.push('[dragon] Pendientes detectados. Sigue este procedimiento:', ...omisionesBody)
     }
 
+    const turns = await $.session.turns()
+    const isSwitchFree = turns <= SWITCH_FREE_TURNS || isFreshAfterCompact
+    isFreshAfterCompact = false
+
     const pick = suggest(e.text, failures)
-    lastSuggestion = pick.tier
-    streak = { tier: pick.tier, n: streak.tier === pick.tier ? streak.n + 1 : 1 }
     const current = tierOf(await $.session.model())
-    if (current !== null && current !== pick.tier) {
+    if (pick === null) {
+      // Aprobación corta: el modelo se queda como está.
+    } else if (current !== null && current !== pick.tier) {
+      lastSuggestion = pick.tier
       $.ui.status(`modelo: ${current}, sugerido: ${pick.tier} (${pick.why})`)
       const isAuto = (await $.store.get('auto')) !== false
-      if (pick.tier !== 'opus' && isAuto && streak.n >= 2) {
+      if (pick.tier !== 'opus' && isAuto && isSwitchFree) {
         const tier = pick.tier
         $.clock.after(300, () => {
           $.command.run({ command: 'model', args: tier }).catch(() => {
@@ -210,21 +240,25 @@ export const register: Register = on => {
         $.ui.toast(`Cambiando a ${tier} (${pick.why}).`)
       } else if (lastToast !== pick.tier) {
         lastToast = pick.tier
+        const later = isSwitchFree ? '' : ' Cambiar ahora reprocesa toda la conversación: mejor después de /compact.'
         $.ui.toast(
           pick.tier === 'opus'
-            ? `¿Subir a Opus (${pick.why})? Gasta más. Usa /modelo pesado.`
-            : `Conviene ${pick.tier} (${pick.why}). Usa /modelo ${WORD_OF_TIER[pick.tier]}.`,
+            ? `¿Subir a Opus (${pick.why})? Gasta más. Usa /modelo pesado.${later}`
+            : `Conviene ${pick.tier} (${pick.why}). Usa /modelo ${WORD_OF_TIER[pick.tier]}.${later}`,
         )
       }
     } else {
+      lastSuggestion = pick.tier
       $.ui.status(undefined)
       lastToast = null
     }
 
-    if ((await $.store.get('ahorro')) !== false) {
-      const turns = await $.session.turns()
-      if (turns > 0 && turns % COMPACT_EVERY === 0) {
-        $.ui.toast(`Llevas ${turns} turnos: usa /compact para ahorrar tokens.`)
+    seenChars += measure(e.text) + measure(notes)
+    const size = approxTokens()
+    if (size >= nextCompactAt) {
+      while (nextCompactAt <= size) nextCompactAt += COMPACT_STEP
+      if ((await $.store.get('ahorro')) !== false) {
+        $.ui.toast(`La conversación ya pesa ~${Math.round(size / 1000)} mil tokens: usa /compact para ahorrar.`)
       }
     }
 
@@ -250,12 +284,21 @@ export const register: Register = on => {
       if (DANGER.test(e.command) && !isDangerOk) {
         return { deny: 'Dragon: comando peligroso. Si de verdad lo quieres, escribe "autorizo" en tu mensaje.' }
       }
+      if (SHELL_DELETE.test(e.command) && !isDangerOk) {
+        return { deny: 'Dragon: ese comando borra archivos. Si de verdad quieres borrar, escribe "autorizo" en tu mensaje.' }
+      }
+      if (SHELL_WRITE.test(e.command) && !isAuthorized && (await $.store.get('candado')) !== false) {
+        return { deny: 'Dragon: ese comando escribe o mueve archivos y falta tu "genera". Dime "genera" y lo hago.' }
+      }
       if (DB_CLI.test(e.command) && DB_WRITE.test(e.command) && (await $.store.get('dbEscritura')) !== true) {
         return { deny: 'Dragon: la base de datos está en solo lectura (select). Activa la escritura con /basedatos.' }
       }
     }
 
-    return next(e)
+    const ran = await next(e)
+    seenChars += measure(e) + measure(ran)
+
+    return ran
   }).catch(($, e, next) =>
     next.called ? next(e) : { deny: 'Dragon: el candado falló; dime "genera" otra vez.' },
   )
@@ -268,6 +311,16 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'dragon' }, () => ({ text: MENU }))
+
+  // /compact es de Claude Code: Dragon solo lo observa y lo deja pasar.
+  on('command.run', { command: 'compact' }, async ($, e, next) => {
+    const ran = await next(e)
+    isFreshAfterCompact = true
+    seenChars = 0
+    nextCompactAt = COMPACT_AT
+
+    return ran
+  })
 
   on('command.run', { command: 'planear' }, async ($, e) => {
     $.clock.after(300, () => void $.prompt.submit({ text: planPrompt(e.args) }))
@@ -314,7 +367,10 @@ export const register: Register = on => {
       })
     })
 
-    return { text: `Cambiando a ${tier}. Si no puedo, te aviso para que escribas /model ${tier}.` }
+    const isSwitchFree = (await $.session.turns()) <= SWITCH_FREE_TURNS || isFreshAfterCompact
+    const warning = isSwitchFree ? '' : ' Ojo: a mitad de la conversación esto reprocesa todo; conviene después de /compact.'
+
+    return { text: `Cambiando a ${tier}. Si no puedo, te aviso para que escribas /model ${tier}.${warning}` }
   })
 
   on('command.run', { command: 'ahorro' }, async $ => {
@@ -349,6 +405,7 @@ export const register: Register = on => {
         `Modelo: ${model}`,
         `Sugerido: ${lastSuggestion ?? 'aún nada'}`,
         `Turnos: ${turns}`,
+        `Tamaño aprox.: ${Math.round(approxTokens() / 1000)} mil tokens`,
         `Ahorro: ${ahorro ? 'activo' : 'apagado'}`,
         `Candado: ${candado ? 'activo' : 'apagado'}`,
         `Cambio de modelo: ${(await $.store.get('auto')) !== false ? 'auto' : 'manual'}`,

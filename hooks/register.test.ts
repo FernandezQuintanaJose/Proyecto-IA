@@ -1,9 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-const bottom = (on: any, model = 'claude-sonnet-5-5') => {
+const bottom = (on: any, model = 'claude-sonnet-5-5', turns = 3) => {
   mock.store(on)
   on('session.model', () => ({ value: model }))
-  on('session.turns', () => ({ value: 3 }))
+  on('session.turns', () => ({ value: turns }))
   on('prompt.submit', ($: any, e: any) => ({ text: e.text, context: e.context }))
   on('tool.call', () => ({ result: 'ok' }))
 }
@@ -84,4 +84,52 @@ test('/planear pide verificar con context7 y github si están conectados', async
   expect(text).toContain('context7')
   expect(text).toContain('no inventes')
   expect(text).toContain('OWASP Security Audit')
+})
+
+test('mejora 1: /modelo avisa que reprocesa todo a mitad de una conversación larga', async ($: any, on) => {
+  bottom(on, 'claude-sonnet-5-5', 30)
+  const late = await $.command.run({ command: 'modelo', args: 'ligero' })
+  expect(late.text).toContain('reprocesa')
+})
+
+test('mejora 1: al inicio de la conversación cambiar de modelo no avisa', async ($: any, on) => {
+  bottom(on, 'claude-sonnet-5-5', 1)
+  const early = await $.command.run({ command: 'modelo', args: 'ligero' })
+  expect(early.text).not.toContain('reprocesa')
+})
+
+test('mejora 3: /estado muestra el tamaño aproximado de la conversación', async ($: any, on) => {
+  bottom(on)
+  await $.prompt.submit({ text: 'a'.repeat(300_000) })
+  const r = await $.command.run({ command: 'estado', args: '' })
+  expect(r.text).toContain('Tamaño aprox.: 115 mil tokens')
+})
+
+test('mejora 2: un "dale" no baja a Haiku; una pregunta corta sí lo sugiere', async ($: any, on) => {
+  bottom(on)
+  await $.prompt.submit({ text: 'dale' })
+  const a = await $.command.run({ command: 'estado', args: '' })
+  expect(a.text).toContain('Sugerido: aún nada')
+  await $.prompt.submit({ text: 'qué es eso' })
+  const b = await $.command.run({ command: 'estado', args: '' })
+  expect(b.text).toContain('Sugerido: haiku')
+})
+
+test('mejora 4: el candado también cubre la terminal', async ($: any, on) => {
+  bottom(on)
+  await $.prompt.submit({ text: 'revisa esto' })
+  const rm = await $.tool.call({ tool: 'Bash', command: 'rm notas.txt' })
+  expect(JSON.stringify(rm)).toContain('autorizo')
+  const mv = await $.tool.call({ tool: 'Bash', command: 'mv a.ts b.ts' })
+  expect(JSON.stringify(mv)).toContain('genera')
+  const ls = await $.tool.call({ tool: 'Bash', command: 'ls -la 2>&1' })
+  expect(JSON.stringify(ls)).not.toContain('Dragon')
+  await $.prompt.submit({ text: 'genera' })
+  const mv2 = await $.tool.call({ tool: 'Bash', command: 'mv a.ts b.ts' })
+  expect(JSON.stringify(mv2)).not.toContain('Dragon')
+  const rm2 = await $.tool.call({ tool: 'Bash', command: 'rm notas.txt' })
+  expect(JSON.stringify(rm2)).toContain('autorizo')
+  await $.prompt.submit({ text: 'autorizo' })
+  const rm3 = await $.tool.call({ tool: 'Bash', command: 'rm notas.txt' })
+  expect(JSON.stringify(rm3)).not.toContain('Dragon')
 })

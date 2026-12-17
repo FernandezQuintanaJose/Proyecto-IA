@@ -26,6 +26,9 @@ const NEW_PROJECT = /(quiero|necesito|quisiera|voy a|vamos a)\s+(hacer|crear|con
 const PENDING = /qu[eé] me falta|por decidir|sin decidir|omisiones|qu[eé] (no he|falta) decid/i
 const AUTHORIZE = /(^|[^\p{L}])autorizo([^\p{L}]|$)/iu
 const DANGER = /\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|git\s+push\b.*(--force|-f\b)|git\s+reset\s+--hard|(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash)|\bmkfs\b|\bdd\s+if=|chmod\s+-R\s+777|:\(\)\s*\{/i
+// Candado también en la terminal: borrar pide "autorizo"; escribir o mover pide "genera".
+const SHELL_DELETE = /\b(rm|rmdir|unlink|shred)\b|\bfind\b.*\s-delete\b|\bgit\s+clean\b/i
+const SHELL_WRITE = /\b(mv|cp|touch|mkdir|tee|truncate|dd)\b|\b(sed|perl)\b[^|;&]*\s-[a-z]*i|\bgit\s+(mv|checkout|restore|reset|stash|apply|am|commit|merge|rebase|pull|push)\b|(^|[^0-9&>=-])>{1,2}\s*(?!&|\/dev\/null)/i
 const SENSITIVE_FILE = /(^|\/)(\.env(\..*)?|id_rsa|id_ed25519|credentials|\.netrc|\.npmrc)$|\.(pem|key|p12|pfx)$/i
 const SECRET = /AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abprs]-[A-Za-z0-9-]{10,}/
 const DB_CLI = /\b(psql|mysql|mariadb|sqlite3|mongosh|redis-cli|sqlcmd)\b/i
@@ -130,7 +133,7 @@ const MENU = [
   '/herramienta [necesidad]  no sabes qué plugin o herramienta usar (sale solo si preguntas "qué herramienta")',
   '/limpiar  quieres ver qué sobra en el proyecto (solo informa; borrar requiere "genera")',
   '/estado  quieres ver modelo, turnos y ajustes',
-  'Palabras: "genera" permite escribir; "autorizo" permite un comando peligroso.',
+  'Palabras: "genera" permite escribir (también desde la terminal); "autorizo" permite borrar o un comando peligroso.',
 ].join('\n')
 
 const tierOf = (model: string): Tier | null => {
@@ -280,6 +283,12 @@ export const register: Register = on => {
     if (e.tool === 'Bash') {
       if (DANGER.test(e.command) && !isDangerOk) {
         return { deny: 'Dragon: comando peligroso. Si de verdad lo quieres, escribe "autorizo" en tu mensaje.' }
+      }
+      if (SHELL_DELETE.test(e.command) && !isDangerOk) {
+        return { deny: 'Dragon: ese comando borra archivos. Si de verdad quieres borrar, escribe "autorizo" en tu mensaje.' }
+      }
+      if (SHELL_WRITE.test(e.command) && !isAuthorized && (await $.store.get('candado')) !== false) {
+        return { deny: 'Dragon: ese comando escribe o mueve archivos y falta tu "genera". Dime "genera" y lo hago.' }
       }
       if (DB_CLI.test(e.command) && DB_WRITE.test(e.command) && (await $.store.get('dbEscritura')) !== true) {
         return { deny: 'Dragon: la base de datos está en solo lectura (select). Activa la escritura con /basedatos.' }

@@ -5,7 +5,7 @@ Mod de Claude Code (plugin `dragon-asistente`) con un repositorio general: mod, 
 ## Instalar
 
 ```
-/plugin marketplace add dragonsteam3141-dotcom/Proyecto-IA
+/plugin marketplace add FernandezQuintanaJose/Proyecto-IA
 /plugin install dragon-asistente@dragon
 ```
 
@@ -29,7 +29,8 @@ Mod de Claude Code (plugin `dragon-asistente`) con un repositorio general: mod, 
 
 - "quiero hacer/crear/construir..." activa la planeación sin escribir `/planear`.
 - "qué me falta / por decidir" activa `/omisiones`.
-- El modelo cambia solo entre Haiku y Sonnet tras 2 mensajes seguidos con la misma sugerencia; para subir a Opus pregunta. Si no puede cambiarlo, te avisa que escribas `/model <nombre>`.
+- El modelo cambia solo entre Haiku y Sonnet, pero solo al inicio de la conversación (primeros 2 turnos) o justo después de `/compact`. A mitad de una conversación larga solo lo sugiere, porque la caché es de cada modelo y cambiar obliga a volver a procesar todo. Para subir a Opus pregunta. Si no puede cambiarlo, te avisa que escribas `/model <nombre>`.
+- Un "sí", "dale" o "listo" deja el modelo como está; solo las preguntas cortas sugieren Haiku.
 
 - "qué herramienta uso" activa `/herramienta`.
 
@@ -40,6 +41,7 @@ Tarjetas en `normas/` (seguridad, pruebas, APIs, datos, UX/UI, publicación). `/
 ## Seguridad (etapa 2)
 
 - Niega comandos peligrosos (`rm -rf`, `git push --force`, `git reset --hard`, `curl | sh`...) salvo que tu mensaje diga "autorizo".
+- Cualquier borrado desde la terminal (`rm`, `rmdir`, `unlink`, `git rm`, `git clean`, `find -delete`) también pide "autorizo".
 - No lee ni edita `.env`, llaves y credenciales.
 - Niega escribir código que traiga claves o tokens.
 - Bases de datos en solo lectura desde la terminal (`psql`, `mysql`, `sqlite3`...); `/basedatos` permite escribir.
@@ -47,18 +49,18 @@ Tarjetas en `normas/` (seguridad, pruebas, APIs, datos, UX/UI, publicación). `/
 
 ## Primera sesión nueva
 
-1. Instala (cuando la rama esté fusionada a la principal): `/plugin marketplace add dragonsteam3141-dotcom/Proyecto-IA` y `/plugin install dragon-asistente@dragon`.
+1. Instala (cuando la rama esté fusionada a la principal): `/plugin marketplace add FernandezQuintanaJose/Proyecto-IA` y `/plugin install dragon-asistente@dragon`.
 2. Para que `context7` y `github` conecten, el entorno necesita salida de red a `mcp.context7.com` y `api.githubcopilot.com` (Editar entorno, Acceso a la red) y una sesión nueva. Sin eso Dragon sigue funcionando y lo dice en una línea.
 3. Prueba con `/dragon` y `/estado`.
 
 ## Reglas
 
-- **Candado de "genera":** `Edit`, `Write` y `NotebookEdit` se niegan si tu último mensaje no dice "genera" ("generar" o "vuélvemelo a pasar" también cuentan; "general" no). "general" no cuenta.
+- **Candado de "genera":** `Edit`, `Write` y `NotebookEdit` se niegan si tu último mensaje no dice "genera" ("generar" o "vuélvemelo a pasar" también cuentan; "general" no). Desde la terminal también: mover, copiar, `sed -i`, `> archivo` o `git commit` piden "genera".
 - **Modelo por tarea (solo sugiere):** Haiku para confirmaciones y preguntas cortas; Sonnet por defecto; Opus para planeación, arquitectura, seguridad y decisiones grandes, o si Sonnet falla dos veces seguidas. Si `/modelo` no puede cambiarlo, te avisa que escribas `/model <nombre>`.
-- **Ahorro:** respuestas breves y aviso de `/compact` cada 20 turnos.
+- **Ahorro:** respuestas breves y aviso de `/compact` cuando la conversación pesa ~80 mil tokens, y luego cada 40 mil más. El tamaño es aproximado (Dragon no ve las respuestas del modelo); `/estado` lo muestra.
 - **Reutiliza lo instalado:** `/planear` usa Data, DB Schema Spy, OWASP Security Audit, playwright, context7, github y los demás antes de proponer algo nuevo.
 - **Plugins seguros:** recomienda solo oficiales o de socios verificados y de alcance contenido.
 
 ## Estado
 
-Etapas 1 y 2. Validado y con 5 pruebas; aún no probado en una sesión real. Etapa 3 (normas, `/vigilar`, `/herramienta`, `/limpiar`) pendientes.
+Etapas 1, 2 y 3, más las mejoras de ahorro de diciembre (modelo sin cambios a mitad de sesión, aviso de `/compact` por tamaño, aprobaciones sin bajar a Haiku, candado en la terminal). Pruebas en `hooks/register.test.ts`; las mejoras de diciembre aún no se han probado en una sesión real.

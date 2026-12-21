@@ -156,3 +156,22 @@ test('las reglas fijas piden no mezclar idiomas en los nombres', async ($: any, 
   const r = await $.prompt.compose({})
   expect(JSON.stringify(r)).toContain('Nunca mezcles inglés y español')
 })
+
+test('menos capturas: tope de 2 por pedido, "más capturas" lo levanta', async ($: any, on) => {
+  bottom(on)
+  await $.prompt.submit({ text: 'revisa el diseño del PDF' })
+  const shot = { tool: 'mcp__plugin_dragon-asistente_playwright-local__browser_take_screenshot' }
+  expect(JSON.stringify(await $.tool.call(shot))).not.toContain('Dragon')
+  expect(JSON.stringify(await $.tool.call({ tool: 'Read', file_path: '/tmp/pagina-1.png' }))).not.toContain('Dragon')
+  expect(JSON.stringify(await $.tool.call(shot))).toContain('capturas')
+  const css = await $.tool.call({ tool: 'Read', file_path: '/app/styles.css' })
+  expect(JSON.stringify(css)).not.toContain('Dragon')
+  const r = await $.command.run({ command: 'estado', args: '' })
+  expect(r.text).toContain('Capturas en este pedido: 2 de 2')
+  await $.prompt.submit({ text: 'algo no cuadra en el encabezado, toma más capturas' })
+  for (let i = 0; i < 3; i++) expect(JSON.stringify(await $.tool.call(shot))).not.toContain('Dragon')
+  await $.prompt.submit({ text: 'ahora revisa el pie' })
+  await $.tool.call(shot)
+  await $.tool.call(shot)
+  expect(JSON.stringify(await $.tool.call(shot))).toContain('capturas')
+})

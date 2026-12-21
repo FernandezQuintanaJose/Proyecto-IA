@@ -36,6 +36,12 @@ const DB_WRITE = /\b(insert|update|delete|drop|alter|truncate|create|replace|gra
 const STRUCTURE = /\b(estructur|orden|organiz|acomod)\w*(\s+\S+){0,3}?\s+(proyecto|carpetas|archivos|base de datos)|convenci[oó]n de nombres|normaliz\w*(\s+\S+){0,2}?\s+base/i
 const TOOL_ASK = /qu[eé] (herramienta|plugin)|con qu[eé] (lo )?hago|existe (algo|alguna herramienta)/i
 const FAIL = /no funciona|sigue (igual|fallando)|otra vez|sigue el error|falla|no sirve/i
+// Cada captura se vuelve a enviar en todos los mensajes que siguen: revisar un diseño
+// con 14 capturas encarece el resto de la conversación. Tope por pedido del usuario.
+const MAX_CAPTURES = 2
+const CAPTURE_TOOL = /screenshot/i
+const IMAGE_FILE = /\.(png|jpe?g|webp|gif|bmp)$/i
+const MORE_CAPTURES = /(m[aá]s|toma|tomar|saca|sacar|todas las)\s+capturas?([^\p{L}]|$)/iu
 
 const RULES = [
   'Reglas fijas de Dragon (no repetirlas al usuario):',
@@ -46,6 +52,7 @@ const RULES = [
   '- Escribe o edita código solo si el último mensaje del usuario dice "genera" (o "vuélvemelo a pasar"). Si no, responde o pregunta.',
   '- Para planear con todo lo necesario, el usuario usa /planear.',
   '- Si el proyecto tiene .dragon/convencion.md, léelo antes de crear o nombrar carpetas, archivos, tablas o variables y síguelo. Nunca mezcles inglés y español en los nombres.',
+  `- Al revisar un diseño, una página o un PDF: primero lee el CSS, el HTML o el texto (browser_snapshot del navegador, pdftotext para el PDF). Usa como máximo ${MAX_CAPTURES} capturas pequeñas (solo la pantalla visible o el elemento, nunca la página completa). Toma otra solo si algo no cuadra, y di en una línea qué vas a revisar con ella.`,
 ].join('\n')
 
 const SAVING =
@@ -216,6 +223,8 @@ export const register: Register = on => {
   let isFreshAfterCompact = false
   let seenChars = 0
   let nextCompactAt = COMPACT_AT
+  let captures = 0
+  let isMoreCapturesOk = false
   const approxTokens = (): number => BASE_TOKENS + Math.round(seenChars / CHARS_PER_TOKEN)
   const measure = (value: unknown): number => {
     try {
@@ -247,6 +256,8 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    captures = 0
+    isMoreCapturesOk = MORE_CAPTURES.test(e.text)
     if (e.text.startsWith(PLAN_MARK)) {
       isAuthorized = false
 
@@ -335,6 +346,16 @@ export const register: Register = on => {
 
     if (isWrite && SECRET.test(JSON.stringify(e))) {
       return { deny: 'Dragon: el contenido parece traer una clave o token. Usa una variable de entorno en su lugar.' }
+    }
+
+    const isCapture = CAPTURE_TOOL.test(e.tool) || (e.tool === 'Read' && IMAGE_FILE.test(path))
+    if (isCapture && !isMoreCapturesOk && (await $.store.get('ahorro')) !== false) {
+      if (captures >= MAX_CAPTURES) {
+        return {
+          deny: `Dragon: ya van ${MAX_CAPTURES} capturas en este pedido y cada una pesa en todos los mensajes que siguen. Revisa con el CSS, el HTML, browser_snapshot o el texto del PDF. Si de verdad hace falta otra, dile al usuario qué no cuadra; con "más capturas" en su mensaje se permiten.`,
+        }
+      }
+      captures += 1
     }
 
     if (e.tool === 'Bash') {
@@ -469,6 +490,7 @@ export const register: Register = on => {
         `Sugerido: ${lastSuggestion ?? 'aún nada'}`,
         `Turnos: ${turns}`,
         `Tamaño aprox.: ${Math.round(approxTokens() / 1000)} mil tokens`,
+        `Capturas en este pedido: ${captures} de ${MAX_CAPTURES}`,
         `Ahorro: ${ahorro ? 'activo' : 'apagado'}`,
         `Candado: ${candado ? 'activo' : 'apagado'}`,
         `Cambio de modelo: ${(await $.store.get('auto')) !== false ? 'auto' : 'manual'}`,

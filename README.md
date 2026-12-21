@@ -69,9 +69,10 @@ Tarjetas en `normas/` (seguridad, pruebas, APIs, datos, UX/UI, publicación). `/
 - **Candado de "genera":** `Edit`, `Write` y `NotebookEdit` se niegan si tu último mensaje no dice "genera" ("generar" o "vuélvemelo a pasar" también cuentan; "general" no). Desde la terminal también: mover, copiar, `sed -i`, `> archivo` o `git commit` piden "genera".
 - **Modelo por tarea (solo sugiere):** Haiku para confirmaciones y preguntas cortas; Sonnet por defecto; Opus para planeación, arquitectura, seguridad y decisiones grandes, o si Sonnet falla dos veces seguidas. Si `/modelo` no puede cambiarlo, te avisa que escribas `/model <nombre>`.
 - **Ahorro:** respuestas breves y aviso de `/compact` cuando la conversación pesa ~80 mil tokens, y luego cada 40 mil más. El tamaño es aproximado (Dragon no ve las respuestas del modelo); `/estado` lo muestra.
+- **Menos capturas:** al revisar un diseño, una página o un PDF, Dragon lee primero el CSS, el HTML o el texto, y usa como máximo 2 capturas pequeñas por pedido, porque cada captura pesa en todos los mensajes que siguen. La tercera se niega; si algo no cuadra, di "más capturas" en tu mensaje. Cuentan las capturas del navegador y las imágenes que lee (`.png`, `.jpg`...). `/ahorro` lo apaga junto con el resto del ahorro; `/estado` muestra cuántas van.
 - **Reutiliza lo instalado:** `/planear` usa Data, DB Schema Spy, OWASP Security Audit, playwright, context7, github y los demás antes de proponer algo nuevo.
 - **Plugins seguros:** recomienda solo oficiales o de socios verificados y de alcance contenido.
 
 ## Estado
 
-Etapas 1, 2 y 3, `/estructura`, más las mejoras de ahorro de diciembre (modelo sin cambios a mitad de sesión, aviso de `/compact` por tamaño, aprobaciones sin bajar a Haiku, candado en la terminal). Pruebas en `hooks/register.test.ts`; las mejoras de diciembre y `/estructura` aún no se han probado en una sesión real.
+Etapas 1, 2 y 3, `/estructura`, más las mejoras de ahorro de diciembre (modelo sin cambios a mitad de sesión, aviso de `/compact` por tamaño, aprobaciones sin bajar a Haiku, candado en la terminal) y el tope de capturas (0.4.0). Pruebas en `hooks/register.test.ts`; las mejoras de diciembre, `/estructura` y el tope de capturas aún no se han probado en una sesión real.
